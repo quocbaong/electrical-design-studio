@@ -118,7 +118,7 @@ def read_incoming_tncof_records(path: str, sheet_name: str | None = None) -> dic
                         "length_m": as_number(_cell(vals, 21)),
                     })
             else:
-                for row in ws.iter_rows(min_row=1, max_row=40, max_col=20, values_only=True):
+                for row in ws.iter_rows(min_row=1, max_row=200, max_col=20, values_only=True):
                     vals = [as_text(v) if not isinstance(v, (int, float)) else v for v in row]
                     if any(v not in (None, "") for v in vals):
                         preview_rows.append(vals)
@@ -145,6 +145,7 @@ def compute_revision_plan(
     tag = rev_tag or datetime.now().strftime("Rev %d/%m")
 
     base_index: dict[tuple[str, str], dict[str, Any]] = {}
+    circuit_index: dict[str, list[dict[str, Any]]] = {}
     panel_last_row: dict[str, int] = {}
     panel_display: dict[str, str] = {}
 
@@ -165,13 +166,15 @@ def compute_revision_plan(
             continue
         c_key = normalize(cid)
         panel_last_row[p_key] = excel_row
-        base_index[(p_key, c_key)] = {
+        entry_obj = {
             "row": excel_row,
             "panel": panel,
             "circuit_id": cid,
             "values": row_vals,
             "formulas": row_fmls,
         }
+        base_index[(p_key, c_key)] = entry_obj
+        circuit_index.setdefault(c_key, []).append(entry_obj)
 
     updates: list[dict[str, Any]] = []
     additions: list[dict[str, Any]] = []
@@ -185,14 +188,23 @@ def compute_revision_plan(
         panel = as_text(rec.get("panel"))
         cid = as_text(rec.get("circuit_id"))
         action = as_text(rec.get("action")).upper()
-        if not panel or not cid:
+        if not cid:
             continue
-        key = (normalize(panel), normalize(cid))
-        touched_panels.add(key[0])
+        c_key = normalize(cid)
+        matched_entry = None
+        if panel:
+            key = (normalize(panel), c_key)
+            touched_panels.add(key[0])
+            matched_entry = base_index.get(key)
+        if matched_entry is None and len(circuit_index.get(c_key, [])) == 1:
+            matched_entry = circuit_index[c_key][0]
+            key = (normalize(matched_entry["panel"]), c_key)
+        elif not panel:
+            continue
 
         if action == "DELETE":
-            if key in base_index:
-                entry = base_index[key]
+            if matched_entry is not None:
+                entry = matched_entry
                 old_p = _fmt_val(_cell(entry["values"], 4))
                 deletions.append({
                     "row": entry["row"],
@@ -204,9 +216,9 @@ def compute_revision_plan(
                 seen_keys.add(key)
             continue
 
-        if key in base_index:
+        if matched_entry is not None:
             seen_keys.add(key)
-            entry = base_index[key]
+            entry = matched_entry
             row_num = entry["row"]
             for field, (col_idx, col_letter) in INPUT_COLUMNS.items():
                 if field not in rec or rec[field] is None or rec[field] == "":

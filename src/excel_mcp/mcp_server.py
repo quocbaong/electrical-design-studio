@@ -1108,31 +1108,57 @@ def _call_gemini_for_revision_mapping(
     base_panels: list[str],
 ) -> list[dict[str, Any]]:
     """Use Gemini only to map non-TNCOF incoming spreadsheet rows into standardized input records."""
+    import urllib.error
     import urllib.request
 
     system_prompt = (
         "Bạn là kỹ sư MEP. Nhiệm vụ DUY NHẤT của bạn là đọc bảng tải đầu vào từ bộ môn khác và ánh xạ sang "
         "danh sách JSON các tải đầu vào (KHÔNG tự tính CB, cáp hay công thức). "
+        "Quy tắc BẮT BUỘC:\n"
+        "1. Nếu bảng có cột công suất cập nhật cuối cùng (ví dụ 'CÔNG SUẤT ĐIỆN KRUGER (kW)' hoặc cột revision ngoài cùng bên phải), "
+        "BẮT BUỘC ưu tiên lấy giá trị từ cột cuối cùng đó thay cho cột công suất cũ; nếu ô đó trống thì mới lấy cột CS ĐIỆN (kW/BỘ).\n"
+        "2. Nếu ô công suất cuối ghi 'BỎ', 'BỎ QUẠT NÀY', 'DELETE', 'HỦY' -> đặt action='DELETE', power=0.\n"
+        "3. Khi xác định load_type (1-M hay 3-M): nếu cột 'Ghi chú' có ghi nguồn điện cập nhật (ví dụ '380 - 3 - 50' hoặc '3P'), "
+        "BẮT BUỘC ưu tiên theo cột 'Ghi chú' thay cho cột 'NGUỒN CẤP' cũ; với quạt/động cơ 3 pha >= 4kW mặc định là '3-M' nếu không ghi rõ 1 pha.\n"
+        "4. Nếu 1 dòng gộp nhiều thiết bị kiểu '01-EAF-1.01, 02, 03' hoặc '01-SEAF-R.01, 02', hãy tách thành từng mã riêng "
+        "('01-EAF-1.01', '01-EAF-1.02', '01-EAF-1.03') với công suất từng bộ (kW/bộ).\n"
+        "5. Nếu file không có cột Tên tủ (Panel), BẮT BUỘC để panel='' (KHÔNG tự đoán tên tủ) và đặt action='UPDATE' (trừ khi dòng bị bỏ).\n"
         "Trả về DUY NHẤT một JSON array gồm các object: "
-        '[{"panel": "tên tủ", "circuit_id": "mã lộ/thiết bị", "name": "tên tải", '
-        '"power": số_kW_hoặc_null, "load_type": "3-M/1-L/1-SO/...", "power_factor": số_hoặc_null, '
-        '"qty": số_hoặc_null, "length_m": số_hoặc_null, "action": "UPDATE|ADD|DELETE"}].'
+        '[{"panel": "", "circuit_id": "mã lộ/thiết bị", "name": "tên tải", '
+        '"power": số_kW_hoặc_null, "load_type": "3-M/1-M/3-FF/1-L/1-SO/...", "power_factor": số_hoặc_null, '
+        '"qty": 1, "length_m": null, "action": "UPDATE|DELETE"}].'
     )
     user_payload = json.dumps({
-        "existing_panels": base_panels[:40],
-        "incoming_preview_rows": preview_rows[:40],
+        "existing_panels": base_panels[:60],
+        "incoming_preview_rows": preview_rows[:120],
     }, ensure_ascii=False)
-    body = json.dumps({
+    body = {
         "contents": [{"role": "user", "parts": [{"text": f"{system_prompt}\n\nDữ liệu:\n{user_payload}"}]}],
         "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
-    }).encode("utf-8")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    parsed = json.loads(text)
-    return parsed if isinstance(parsed, list) else []
+    }
+    last_err: Exception | None = None
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.5-flash"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(text)
+            return parsed if isinstance(parsed, list) else []
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            last_err = RuntimeError(f"Gemini API lỗi ({exc.code}) với {model_name}: {err_body[:240]}")
+            if exc.code == 404:
+                continue
+            raise last_err from exc
+    assert last_err is not None
+    raise last_err
 
 
 @mcp.tool(name="app_apply_revision_file", meta=APP_ONLY_META)
@@ -1179,12 +1205,13 @@ def app_apply_revision_file(
             })
             records = _call_gemini_for_revision_mapping(api_key, incoming["preview_rows"], base_panels)
 
+        effective_detect_deletions = detect_deletions if incoming["recognized_tncof"] else False
         plan = revision_engine.compute_revision_plan(
             base_values=pre["values"],
             base_formulas=pre["formulas"],
             incoming_records=records,
             start_row=pre["start_row"],
-            detect_deletions=detect_deletions,
+            detect_deletions=effective_detect_deletions,
         )
 
         # 1. Apply input updates and deletion zeroing (never hard-delete rows)

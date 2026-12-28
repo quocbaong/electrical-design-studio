@@ -9,7 +9,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
-SOURCE_DIR = DIST / "ElectricalDesignStudio-5"
+def _latest_source_dir() -> Path:
+    candidates = [p for p in DIST.glob("ElectricalDesignStudio*") if p.is_dir() and (p / "ElectricalDesignStudio.exe").is_file()]
+    if not candidates:
+        raise FileNotFoundError(f"Chưa có bản build nào trong {DIST}. Hãy chạy build_desktop.py trước.")
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+
+SOURCE_DIR = _latest_source_dir()
 OUTPUT_EXE = DIST / "ElectricalDesignStudio_Setup.exe"
 
 INSTALLER_CS = r"""
