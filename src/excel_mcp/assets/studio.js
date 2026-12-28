@@ -60,15 +60,35 @@ function status(message = '', error = false) {
 }
 
 function confirmAction(message, { title = 'Xác nhận thao tác', okText = 'Xác nhận', danger = false } = {}) {
+  const dialog = $('confirm-dialog');
+  if (!dialog || typeof dialog.showModal !== 'function') {
+    return Promise.resolve(window.confirm(message));
+  }
   return new Promise((resolve) => {
-    const dialog = $('confirm-dialog');
     $('confirm-title').textContent = title;
     $('confirm-message').textContent = message;
     const okBtn = $('confirm-ok');
+    const cancelBtn = $('confirm-cancel');
     okBtn.textContent = okText;
     okBtn.className = danger ? 'danger' : 'primary';
-    dialog.onclose = () => resolve(dialog.returnValue === 'ok');
-    dialog.showModal();
+    let settled = false;
+    const finish = (accepted) => {
+      if (settled) return;
+      settled = true;
+      if (dialog.open) dialog.close();
+      resolve(accepted);
+    };
+    okBtn.onclick = (e) => { e.preventDefault(); finish(true); };
+    cancelBtn.onclick = (e) => { e.preventDefault(); finish(false); };
+    dialog.oncancel = (e) => { e.preventDefault(); finish(false); };
+    dialog.onclose = () => finish(false);
+    try {
+      if (dialog.open) dialog.close();
+      dialog.returnValue = 'cancel';
+      dialog.showModal();
+    } catch {
+      finish(window.confirm(message));
+    }
   });
 }
 
@@ -250,6 +270,15 @@ async function run(action, params, { replace = false, sync = false, message = ''
   const selection = design.cabinets[active];
   busy = true;
   updateButtons();
+  const busyLabels = {
+    pick: 'Đang mở hộp thoại chọn file Excel…',
+    active: 'Đang đọc workbook đang mở từ Excel/WPS…',
+    read: 'Đang nạp lại dữ liệu từ file Excel…',
+    sample: 'Đang tải dữ liệu mẫu…',
+    export: 'Đang xuất file Excel…',
+    draw: 'Đang gửi sơ đồ sang AutoCAD…',
+  };
+  status(busyLabels[action] || 'Đang xử lý…');
   try {
     await ready;
     const result = await window.pywebview.api.design_action(action, params || {});
