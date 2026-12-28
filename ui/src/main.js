@@ -272,9 +272,18 @@ function renderGrid(preview) {
       const val = values[r]?.[c];
       const fml = formulas[r]?.[c];
       td.textContent = val === null || val === undefined ? '' : String(val);
+      const origBg = preview.bg_colors?.[r]?.[c];
+      const origFg = preview.font_colors?.[r]?.[c];
+      const origBold = preview.bold_flags?.[r]?.[c];
+      const origItalic = preview.italic_flags?.[r]?.[c];
+      if (origBg) td.style.backgroundColor = origBg;
+      if (origFg) td.style.color = origFg;
+      if (origBold) td.style.fontWeight = '700';
+      if (origItalic) td.style.fontStyle = 'italic';
       const revMark = state.revisionMarks.get(cellKey(r, c));
       if (revMark) {
         td.classList.add('rev-changed');
+        if (origBg) td.classList.add('has-orig-bg');
         if (revMark.strikethrough) td.classList.add('rev-deleted');
         const parts = [];
         if (revMark.note) parts.push(revMark.note);

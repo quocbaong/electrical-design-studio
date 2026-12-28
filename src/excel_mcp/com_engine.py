@@ -338,6 +338,201 @@ def create_sheet(name: str, workbook_name: str | None = None, engine: str = "aut
     return _with_com(_run)
 
 
+def _ole_color_to_hex(ole_val: Any) -> str | None:
+    """Convert an Excel OLE BGR color integer to CSS #RRGGBB string."""
+    if ole_val is None or isinstance(ole_val, bool):
+        return None
+    try:
+        n = int(ole_val)
+    except (TypeError, ValueError):
+        return None
+    if n < 0:
+        return None
+    r = n & 0xFF
+    g = (n >> 8) & 0xFF
+    b = (n >> 16) & 0xFF
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _color_backup_path() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ElectricalDesignStudio"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "revision_color_backup.json"
+
+
+def _load_color_backups() -> dict[str, dict[str, Any]]:
+    import json
+
+    path = _color_backup_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_color_backups(data: dict[str, dict[str, Any]]) -> None:
+    import json
+
+    path = _color_backup_path()
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _sheet_backup_key(wb: Any, ws: Any) -> str:
+    try:
+        wb_id = str(wb.FullName).replace("\\", "/").lower()
+    except Exception:
+        wb_id = str(wb.Name).lower()
+    return f"{wb_id}|{ws.Name}"
+
+
+def _load_xlsx_theme_colors(full_name: str) -> list[str]:
+    """Extract the 12 Office theme colors from xl/theme/theme1.xml in OOXML order."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    # Standard fallback Office palette (lt1, dk1, lt2, dk2, accent1..accent6, hlink, folHlink)
+    default = [
+        "FFFFFF", "000000", "EEECE1", "1F497D",
+        "4F81BD", "C0504D", "9BBB59", "8064A2", "4BACC6", "F79646",
+        "0000FF", "800080",
+    ]
+    order = ("lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink")
+    try:
+        with zipfile.ZipFile(full_name, "r") as zf:
+            if "xl/theme/theme1.xml" not in zf.namelist():
+                return default
+            root = ET.fromstring(zf.read("xl/theme/theme1.xml"))
+        ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+        scheme = root.find(".//a:clrScheme", ns)
+        if scheme is None:
+            return default
+        colors = list(default)
+        for idx, tag in enumerate(order):
+            node = scheme.find(f"a:{tag}", ns)
+            if node is None:
+                continue
+            srgb = node.find("a:srgbClr", ns)
+            sysclr = node.find("a:sysClr", ns)
+            if srgb is not None and srgb.attrib.get("val"):
+                colors[idx] = srgb.attrib["val"].upper()
+            elif sysclr is not None and sysclr.attrib.get("lastClr"):
+                colors[idx] = sysclr.attrib["lastClr"].upper()
+        return colors
+    except Exception:
+        return default
+
+
+def _apply_tint(hex_rgb: str, tint: float) -> str:
+    """Apply OOXML tint (-1..+1) to an RRGGBB hex string."""
+    import colorsys
+
+    r = int(hex_rgb[0:2], 16) / 255.0
+    g = int(hex_rgb[2:4], 16) / 255.0
+    b = int(hex_rgb[4:6], 16) / 255.0
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    if tint < 0:
+        l = l * (1.0 + tint)
+    else:
+        l = l * (1.0 - tint) + tint
+    l = max(0.0, min(1.0, l))
+    nr, ng, nb = colorsys.hls_to_rgb(h, l, s)
+    return f"{int(round(nr * 255)):02X}{int(round(ng * 255)):02X}{int(round(nb * 255)):02X}"
+
+
+def _openpyxl_color_to_hex(color_obj: Any, ignore_hex: set[str], theme_colors: list[str] | None = None) -> str | None:
+    if color_obj is None:
+        return None
+    ctype = getattr(color_obj, "type", None)
+    rgb = None
+    if ctype == "rgb":
+        raw = str(color_obj.rgb or "").upper()
+        if len(raw) == 8:
+            raw = raw[2:]
+        if len(raw) == 6:
+            rgb = raw
+    elif ctype == "theme" and theme_colors:
+        try:
+            t_idx = int(color_obj.theme)
+            if 0 <= t_idx < len(theme_colors):
+                base = theme_colors[t_idx]
+                tint = float(getattr(color_obj, "tint", 0.0) or 0.0)
+                rgb = _apply_tint(base, tint) if abs(tint) > 1e-6 else base
+        except (TypeError, ValueError):
+            rgb = None
+    elif ctype == "indexed":
+        try:
+            from openpyxl.styles.colors import COLOR_INDEX
+
+            i_idx = int(color_obj.indexed)
+            if 0 <= i_idx < len(COLOR_INDEX):
+                raw = str(COLOR_INDEX[i_idx]).upper()
+                if len(raw) == 8:
+                    raw = raw[2:]
+                if len(raw) == 6:
+                    rgb = raw
+        except Exception:
+            rgb = None
+    if rgb and rgb not in ignore_hex:
+        return f"#{rgb}"
+    return None
+
+
+def _read_styles_fast(
+    full_name: str,
+    sheet_name: str,
+    base_r: int,
+    base_c: int,
+    rows_count: int,
+    cols_count: int,
+) -> tuple[list[list[str | None]] | None, list[list[str | None]] | None, list[list[bool]] | None, list[list[bool]] | None]:
+    """Read cell fill/font colors (RGB, Theme+tint, Indexed) plus bold/italic flags via openpyxl with zero COM overhead."""
+    if not full_name or not os.path.isfile(full_name):
+        return None, None, None, None
+    style_r = min(rows_count, 300)
+    style_c = min(cols_count, 40)
+    if style_r <= 0 or style_c <= 0 or style_r * style_c > 12000:
+        return None, None, None, None
+    theme_colors = _load_xlsx_theme_colors(full_name)
+    wb_xl = openpyxl.load_workbook(full_name, read_only=True, data_only=True, keep_links=False)
+    try:
+        if sheet_name not in wb_xl.sheetnames:
+            return None, None, None, None
+        ws_xl = wb_xl[sheet_name]
+        bg_colors: list[list[str | None]] = [[None] * cols_count for _ in range(rows_count)]
+        font_colors: list[list[str | None]] = [[None] * cols_count for _ in range(rows_count)]
+        bold_flags: list[list[bool]] = [[False] * cols_count for _ in range(rows_count)]
+        italic_flags: list[list[bool]] = [[False] * cols_count for _ in range(rows_count)]
+        for r_idx, row in enumerate(
+            ws_xl.iter_rows(
+                min_row=base_r,
+                max_row=base_r + style_r - 1,
+                min_col=base_c,
+                max_col=base_c + style_c - 1,
+            )
+        ):
+            for c_idx, cell in enumerate(row):
+                fill = getattr(cell, "fill", None)
+                if fill and getattr(fill, "fill_type", None) == "solid":
+                    bg_hex = _openpyxl_color_to_hex(fill.fgColor, {"FFFFFF", "000000"}, theme_colors)
+                    if bg_hex:
+                        bg_colors[r_idx][c_idx] = bg_hex
+                font = getattr(cell, "font", None)
+                if font:
+                    fg_hex = _openpyxl_color_to_hex(font.color, {"000000"}, theme_colors)
+                    if fg_hex:
+                        font_colors[r_idx][c_idx] = fg_hex
+                    if font.bold:
+                        bold_flags[r_idx][c_idx] = True
+                    if font.italic:
+                        italic_flags[r_idx][c_idx] = True
+        return bg_colors, font_colors, bold_flags, italic_flags
+    finally:
+        wb_xl.close()
+
+
 def read_range(
     sheet: str | None = None,
     range_ref: str | None = None,
@@ -345,9 +540,10 @@ def read_range(
     max_rows: int = 100,
     max_cols: int = 30,
     include_formulas: bool = True,
+    include_styles: bool = True,
     engine: str = "auto",
 ) -> dict[str, Any]:
-    """Read values (and optionally formulas) from a range or UsedRange."""
+    """Read values (and optionally formulas + cell colors) from a range or UsedRange."""
     def _run():
         eng, app = _resolve_app(engine=engine, start_if_needed=False)
         wb = _resolve_workbook(app, workbook_name)
@@ -367,6 +563,13 @@ def read_range(
 
         values = _normalize_2d(rng.Value)
         formulas = _normalize_2d(rng.Formula) if include_formulas else None
+        full_name = ""
+        base_r = int(rng.Row)
+        base_c = int(rng.Column)
+        try:
+            full_name = str(wb.FullName)
+        except Exception:
+            pass
         return {
             "engine": eng,
             "workbook": wb.Name,
@@ -378,9 +581,36 @@ def read_range(
             "total_cols": total_cols,
             "values": values,
             "formulas": formulas,
+            "_full_name": full_name,
+            "_base_r": base_r,
+            "_base_c": base_c,
         }
 
-    return _with_com(_run)
+    result = _with_com(_run)
+    full_name = result.pop("_full_name", "")
+    base_r = result.pop("_base_r", 1)
+    base_c = result.pop("_base_c", 1)
+    bg_colors = None
+    font_colors = None
+    bold_flags = None
+    italic_flags = None
+    if include_styles and result["values"]:
+        try:
+            bg_colors, font_colors, bold_flags, italic_flags = _read_styles_fast(
+                full_name=full_name,
+                sheet_name=result["sheet"],
+                base_r=base_r,
+                base_c=base_c,
+                rows_count=result["rows"],
+                cols_count=result["cols"],
+            )
+        except Exception:
+            bg_colors = font_colors = bold_flags = italic_flags = None
+    result["bg_colors"] = bg_colors
+    result["font_colors"] = font_colors
+    result["bold_flags"] = bold_flags
+    result["italic_flags"] = italic_flags
+    return result
 
 
 def read_selection(engine: str = "auto", max_rows: int = 100, max_cols: int = 30) -> dict[str, Any]:
@@ -1073,11 +1303,18 @@ def apply_revision_marks(
     workbook_name: str | None = None,
     engine: str = "auto",
 ) -> dict[str, Any]:
-    """Batch-apply red revision highlights, strikethrough, and Comments in a single COM session."""
+    """Batch-apply red revision highlights, strikethrough, and Comments while backing up original colors."""
+    red_bg = _hex_to_ole_color("#FFC7CE")
+    red_fg = _hex_to_ole_color("#C00000")
+
     def _run():
         eng, app = _resolve_app(engine=engine, start_if_needed=False)
         wb = _resolve_workbook(app, workbook_name)
         ws = _resolve_sheet(wb, sheet)
+        backups = _load_color_backups()
+        sheet_key = _sheet_backup_key(wb, ws)
+        sheet_store = backups.setdefault(sheet_key, {})
+
         old_upd = app.ScreenUpdating
         app.ScreenUpdating = False
         applied = 0
@@ -1087,6 +1324,27 @@ def apply_revision_marks(
                 if not addr:
                     continue
                 rng = ws.Range(addr)
+                # Backup each cell's original color once before overwriting with revision red
+                try:
+                    for cell in rng:
+                        c_addr = str(cell.Address).replace("$", "")
+                        if c_addr in sheet_store:
+                            continue
+                        cur_bg_idx = cell.Interior.ColorIndex
+                        cur_bg = None if cur_bg_idx in (-4142, None) else int(cell.Interior.Color)
+                        cur_fg_idx = cell.Font.ColorIndex
+                        cur_fg = None if cur_fg_idx in (-4105, None) else int(cell.Font.Color)
+                        if cur_bg == red_bg and cur_fg == red_fg:
+                            continue
+                        sheet_store[c_addr] = {
+                            "bg_index": int(cur_bg_idx) if cur_bg_idx is not None else -4142,
+                            "bg_color": cur_bg,
+                            "fg_index": int(cur_fg_idx) if cur_fg_idx is not None else -4105,
+                            "fg_color": cur_fg,
+                            "bold": bool(cell.Font.Bold),
+                        }
+                except Exception:
+                    pass
                 bg = item.get("bg_color", "#FFC7CE")
                 fg = item.get("font_color", "#C00000")
                 if bg:
@@ -1102,6 +1360,7 @@ def apply_revision_marks(
                 applied += 1
         finally:
             app.ScreenUpdating = old_upd
+        _save_color_backups(backups)
         return {"engine": eng, "workbook": wb.Name, "sheet": ws.Name, "marked": applied}
 
     return _with_com(_run)
@@ -1113,13 +1372,30 @@ def clear_revision_marks(
     workbook_name: str | None = None,
     engine: str = "auto",
 ) -> dict[str, Any]:
-    """Clear red revision highlight, strikethrough, and Comments on a selected range, or all red-marked cells on the sheet if no range is selected."""
+    """Clear red revision highlight, strikethrough, and Comments, restoring backed-up original cell colors."""
     red_bg = _hex_to_ole_color("#FFC7CE")
     red_fg = _hex_to_ole_color("#C00000")
 
-    def _clear_cell(cell: Any) -> None:
-        cell.Interior.ColorIndex = -4142  # xlColorIndexNone
-        cell.Font.ColorIndex = -4105      # xlColorIndexAutomatic
+    def _restore_or_clear(cell: Any, sheet_store: dict[str, Any]) -> None:
+        c_addr = str(cell.Address).replace("$", "")
+        saved = sheet_store.pop(c_addr, None)
+        if saved:
+            try:
+                if saved.get("bg_color") is None or saved.get("bg_index") == -4142:
+                    cell.Interior.ColorIndex = -4142
+                else:
+                    cell.Interior.Color = int(saved["bg_color"])
+                if saved.get("fg_color") is None or saved.get("fg_index") == -4105:
+                    cell.Font.ColorIndex = -4105
+                else:
+                    cell.Font.Color = int(saved["fg_color"])
+                cell.Font.Bold = bool(saved.get("bold", False))
+            except Exception:
+                cell.Interior.ColorIndex = -4142
+                cell.Font.ColorIndex = -4105
+        else:
+            cell.Interior.ColorIndex = -4142  # xlColorIndexNone
+            cell.Font.ColorIndex = -4105      # xlColorIndexAutomatic
         cell.Font.Strikethrough = False
         try:
             cell.ClearComments()
@@ -1130,6 +1406,9 @@ def clear_revision_marks(
         eng, app = _resolve_app(engine=engine, start_if_needed=False)
         wb = _resolve_workbook(app, workbook_name)
         ws = _resolve_sheet(wb, sheet)
+        backups = _load_color_backups()
+        sheet_key = _sheet_backup_key(wb, ws)
+        sheet_store = backups.get(sheet_key, {})
 
         target_rng = None
         if range_ref:
@@ -1150,14 +1429,18 @@ def clear_revision_marks(
         old_upd = app.ScreenUpdating
         app.ScreenUpdating = False
         cleared_count = 0
+        restored_count = 0
         try:
             if target_rng is not None:
-                _clear_cell(target_rng)
+                for cell in target_rng:
+                    if str(cell.Address).replace("$", "") in sheet_store:
+                        restored_count += 1
+                    _restore_or_clear(cell, sheet_store)
+                    cleared_count += 1
                 cleared_label = target_rng.Address.replace("$", "")
-                cleared_count = int(target_rng.Count)
                 mode = "selection"
             else:
-                # Clear ONLY cells with red revision marks on the sheet (preserves original header/table colors!)
+                # Clear ONLY backed-up / red-marked cells on the sheet (preserves original panel colors!)
                 used = ws.UsedRange
                 r1 = int(used.Row)
                 r2 = r1 + int(used.Rows.Count) - 1
@@ -1167,21 +1450,35 @@ def clear_revision_marks(
                     for c in range(c1, c2 + 1):
                         cell = ws.Cells(r, c)
                         try:
-                            if int(cell.Interior.Color) == red_bg or int(cell.Font.Color) == red_fg:
-                                _clear_cell(cell)
+                            c_addr = str(cell.Address).replace("$", "")
+                            if c_addr in sheet_store:
+                                _restore_or_clear(cell, sheet_store)
+                                cleared_count += 1
+                                restored_count += 1
+                            elif int(cell.Interior.Color) == red_bg or int(cell.Font.Color) == red_fg:
+                                _restore_or_clear(cell, sheet_store)
                                 cleared_count += 1
                         except Exception:
                             pass
-                cleared_label = f"toàn sheet {ws.Name} ({cleared_count} ô Note đỏ)"
+                cleared_label = f"toàn sheet {ws.Name} ({cleared_count} ô Note đỏ, đã khôi phục màu gốc {restored_count} ô)"
                 mode = "all"
         finally:
             app.ScreenUpdating = old_upd
+
+        if sheet_key in backups:
+            if sheet_store:
+                backups[sheet_key] = sheet_store
+            else:
+                backups.pop(sheet_key, None)
+            _save_color_backups(backups)
+
         return {
             "engine": eng,
             "workbook": wb.Name,
             "sheet": ws.Name,
             "cleared_range": cleared_label,
             "cleared_count": cleared_count,
+            "restored_count": restored_count,
             "mode": mode,
         }
 

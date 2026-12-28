@@ -215,10 +215,13 @@
       outline-offset: -2px;
     }
     td.cell.rev-changed {
-      background: #ffc7ce !important;
-      color: #c00000 !important;
       font-weight: 700;
       position: relative;
+      box-shadow: inset 0 0 0 2px #c00000;
+    }
+    td.cell.rev-changed:not(.has-orig-bg) {
+      background: #ffc7ce !important;
+      color: #c00000 !important;
     }
     td.cell.rev-changed::after {
       content: "";
