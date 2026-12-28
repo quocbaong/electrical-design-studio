@@ -405,7 +405,10 @@ def _call_gemini_for_excel(api_key: str, prompt: str, context_json: str) -> dict
             + "\n".join(cells)
         )
 
-    user_text = f"Yêu cầu: {prompt}\n\nNgữ cảnh bảng tính hiện tại:\n{context_json}{tpl_section}"
+    ctx = context_json or "{}"
+    if len(ctx) > 12000:
+        ctx = ctx[:12000] + "\n... (đã rút gọn ngữ cảnh để tiết kiệm token)"
+    user_text = f"Yêu cầu: {prompt}\n\nNgữ cảnh bảng tính hiện tại:\n{ctx}{tpl_section}"
     body = {
         "systemInstruction": {"parts": [{"text": system_instruction}]},
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
@@ -415,7 +418,7 @@ def _call_gemini_for_excel(api_key: str, prompt: str, context_json: str) -> dict
         },
     }
     last_err: Exception | None = None
-    for model_name in ("gemini-3.5-flash-lite", "gemini-3.5-flash"):
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         req = urllib.request.Request(
             url,
@@ -424,16 +427,19 @@ def _call_gemini_for_excel(api_key: str, prompt: str, context_json: str) -> dict
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
                 raw = json.loads(resp.read().decode("utf-8"))
             text = raw["candidates"][0]["content"]["parts"][0]["text"]
             return json.loads(text)
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="ignore")
-            last_err = RuntimeError(f"Gemini API lỗi ({exc.code}): {err_body[:240]}")
-            if exc.code == 404:
+            last_err = RuntimeError(f"Gemini API lỗi ({exc.code}) với {model_name}: {err_body[:240]}")
+            if exc.code in (404, 429, 503):
                 continue
             raise last_err from exc
+        except (TimeoutError, urllib.error.URLError, json.JSONDecodeError) as exc:
+            last_err = RuntimeError(f"Gemini API lỗi với {model_name}: {exc}")
+            continue
     assert last_err is not None
     raise last_err
 
@@ -1141,7 +1147,7 @@ def _call_gemini_for_revision_mapping(
         "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
     }
     last_err: Exception | None = None
-    for model_name in ("gemini-3.5-flash-lite", "gemini-3.5-flash"):
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         req = urllib.request.Request(
             url,
@@ -1150,7 +1156,7 @@ def _call_gemini_for_revision_mapping(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=35) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             text = data["candidates"][0]["content"]["parts"][0]["text"]
             parsed = json.loads(text)
@@ -1158,9 +1164,12 @@ def _call_gemini_for_revision_mapping(
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="ignore")
             last_err = RuntimeError(f"Gemini API lỗi ({exc.code}) với {model_name}: {err_body[:240]}")
-            if exc.code == 404:
+            if exc.code in (404, 429, 503):
                 continue
             raise last_err from exc
+        except (TimeoutError, urllib.error.URLError, json.JSONDecodeError) as exc:
+            last_err = RuntimeError(f"Gemini API lỗi với {model_name}: {exc}")
+            continue
     assert last_err is not None
     raise last_err
 

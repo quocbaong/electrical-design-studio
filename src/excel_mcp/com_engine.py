@@ -282,6 +282,60 @@ def create_workbook(engine: str = "auto") -> dict[str, Any]:
     return _with_com(_run)
 
 
+# Lightweight in-memory overlay so formatting applied via COM (AI / Quick Actions)
+# shows up INSTANTLY on Tab 1 without forcing a disk save or slow COM style scans.
+_LIVE_STYLE_OVERRIDES: dict[tuple[str, str], dict[tuple[int, int], dict[str, Any]]] = {}
+
+
+def _record_style_override(wb_name: str, sheet_name: str, r1: int, c1: int, r2: int, c2: int, style: dict[str, Any]) -> None:
+    if (r2 - r1 + 1) * (c2 - c1 + 1) > 2000:
+        return
+    key = (str(wb_name).lower(), str(sheet_name))
+    store = _LIVE_STYLE_OVERRIDES.setdefault(key, {})
+    for r in range(r1, r2 + 1):
+        for c in range(c1, c2 + 1):
+            cur = store.setdefault((r, c), {})
+            cur.update({k: v for k, v in style.items() if v is not None})
+
+
+def _apply_style_overrides(
+    wb_name: str,
+    sheet_name: str,
+    base_r: int,
+    base_c: int,
+    rows_count: int,
+    cols_count: int,
+    bg_colors: list[list[str | None]] | None,
+    font_colors: list[list[str | None]] | None,
+    bold_flags: list[list[bool]] | None,
+    italic_flags: list[list[bool]] | None,
+):
+    store = _LIVE_STYLE_OVERRIDES.get((str(wb_name).lower(), str(sheet_name)))
+    if not store:
+        return bg_colors, font_colors, bold_flags, italic_flags
+    if bg_colors is None:
+        bg_colors = [[None] * cols_count for _ in range(rows_count)]
+    if font_colors is None:
+        font_colors = [[None] * cols_count for _ in range(rows_count)]
+    if bold_flags is None:
+        bold_flags = [[False] * cols_count for _ in range(rows_count)]
+    if italic_flags is None:
+        italic_flags = [[False] * cols_count for _ in range(rows_count)]
+    for (r, c), st in store.items():
+        ri = r - base_r
+        ci = c - base_c
+        if 0 <= ri < rows_count and 0 <= ci < cols_count:
+            if "bg" in st:
+                bg_colors[ri][ci] = st["bg"]
+            if "fg" in st:
+                font_colors[ri][ci] = st["fg"]
+            if "bold" in st:
+                bold_flags[ri][ci] = bool(st["bold"])
+            if "italic" in st:
+                italic_flags[ri][ci] = bool(st["italic"])
+    return bg_colors, font_colors, bold_flags, italic_flags
+
+
 def save_workbook(
     workbook_name: str | None = None,
     save_as_path: str | None = None,
@@ -296,6 +350,9 @@ def save_workbook(
             wb.SaveAs(target)
         else:
             wb.Save()
+        wb_low = str(wb.Name).lower()
+        for k in [key for key in _LIVE_STYLE_OVERRIDES if key[0] == wb_low]:
+            _LIVE_STYLE_OVERRIDES.pop(k, None)
         return {
             "engine": eng,
             "workbook": wb.Name,
@@ -606,6 +663,18 @@ def read_range(
             )
         except Exception:
             bg_colors = font_colors = bold_flags = italic_flags = None
+        bg_colors, font_colors, bold_flags, italic_flags = _apply_style_overrides(
+            result["workbook"],
+            result["sheet"],
+            base_r,
+            base_c,
+            result["rows"],
+            result["cols"],
+            bg_colors,
+            font_colors,
+            bold_flags,
+            italic_flags,
+        )
     result["bg_colors"] = bg_colors
     result["font_colors"] = font_colors
     result["bold_flags"] = bold_flags
@@ -915,6 +984,20 @@ def format_range(
             rng.Font.Color = _hex_to_ole_color(font_color)
         if bg_color:
             rng.Interior.Color = _hex_to_ole_color(bg_color)
+        _record_style_override(
+            wb.Name,
+            ws.Name,
+            int(rng.Row),
+            int(rng.Column),
+            int(rng.Row) + int(rng.Rows.Count) - 1,
+            int(rng.Column) + int(rng.Columns.Count) - 1,
+            {
+                "bg": bg_color,
+                "fg": font_color,
+                "bold": bool(bold) if bold is not None else None,
+                "italic": bool(italic) if italic is not None else None,
+            },
+        )
         if number_format:
             rng.NumberFormat = number_format
         if align and align.lower() in align_map:
