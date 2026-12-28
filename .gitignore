@@ -1,0 +1,57 @@
+# === Secrets & Local Config (TUYỆT ĐỐI KHÔNG PUSH) ===
+studio_config.json
+**/studio_config.json
+.env
+.env.*
+*.secret
+
+# === Excel / CAD / Office Data Files (KHÔNG PUSH DỮ LIỆU DỰ ÁN) ===
+*.xlsx
+*.xlsm
+*.xls
+*.et
+*.csv
+*.dwg
+*.dxf
+*.docx
+*.doc
+*.pdf
+
+# === Python Virtual Environments & Caches ===
+.venv/
+.venv-*/
+**/.venv/
+**/.venv-*/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+**/.pytest_cache/
+.pytest_tmp/
+**/.pytest_tmp/
+
+# === Node.js ===
+node_modules/
+**/node_modules/
+
+# === Build Outputs & Installers (Up lên GitHub Releases) ===
+dist/
+**/dist/
+build/
+**/build/
+*.exe
+*.msi
+*.zip
+*.lnk
+
+# === Live Test, Temp & Office Lock Files ===
+live_test/
+**/live_test/
+*.log
+*.sld-data
+~$*
+*.tmp
+.DS_Store
+Thumbs.db
+

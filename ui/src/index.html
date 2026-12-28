@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Excel Studio</title>
+  <style>
+    :root {
+      --bg-1: var(--color-background-primary, #ffffff);
+      --bg-2: var(--color-background-secondary, #f5f7fa);
+      --bg-3: var(--color-background-tertiary, #ebeff5);
+      --fg-1: var(--color-text-primary, #1a1f29);
+      --fg-2: var(--color-text-secondary, #5a6578);
+      --border: var(--color-border-primary, #d8dee9);
+      --accent: #107c41;
+      --accent-wps: #2b6cb0;
+      --danger: var(--color-text-danger, #c53030);
+      --font: var(--font-sans, "Segoe UI", system-ui, -apple-system, sans-serif);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+    }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: var(--bg-1);
+      color: var(--fg-1);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.4;
+      display: flex;
+      flex-direction: column;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .logo {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .badges {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      color: var(--fg-2);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #9aa5b1;
+    }
+    .badge.on-excel .dot { background: #16a34a; }
+    .badge.on-excel { color: var(--fg-1); border-color: #16a34a55; }
+    .badge.on-wps .dot { background: #2563eb; }
+    .badge.on-wps { color: var(--fg-1); border-color: #2563eb55; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+      align-items: center;
+    }
+    select, input, button {
+      font-family: inherit;
+      font-size: 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-1);
+      color: var(--fg-1);
+      padding: 5px 8px;
+    }
+    button {
+      cursor: pointer;
+      background: var(--bg-2);
+      font-weight: 500;
+      transition: background 0.12s ease;
+    }
+    button:hover { background: var(--bg-3); }
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .panel {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-2);
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .grow { flex: 1; min-width: 140px; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 8px;
+    }
+    .tab {
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .status-line {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--fg-2);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .grid-wrap {
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: auto;
+      flex: 1;
+      min-height: 360px;
+      background: var(--bg-1);
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      font-size: 12px;
+      user-select: none;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 4px 7px;
+      white-space: nowrap;
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    th {
+      background: var(--bg-2);
+      color: var(--fg-2);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      text-align: center;
+    }
+    td.row-num {
+      background: var(--bg-2);
+      color: var(--fg-2);
+      font-weight: 600;
+      text-align: center;
+      position: sticky;
+      left: 0;
+    }
+    td.cell { cursor: cell; }
+    td.cell:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
+    td.cell.selected {
+      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      outline: 1px solid color-mix(in srgb, var(--accent) 65%, transparent);
+      outline-offset: -1px;
+    }
+    td.cell.anchor {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    td.cell.rev-changed {
+      background: #ffc7ce !important;
+      color: #c00000 !important;
+      font-weight: 700;
+      position: relative;
+    }
+    td.cell.rev-changed::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 0;
+      height: 0;
+      border-top: 6px solid #c00000;
+      border-left: 6px solid transparent;
+    }
+    td.cell.rev-deleted {
+      text-decoration: line-through;
+    }
+    .empty {
+      padding: 24px 12px;
+      text-align: center;
+      color: var(--fg-2);
+    }
+    .err { color: var(--danger); font-size: 12px; margin-top: 6px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <div class="logo">XL</div>
+      <div>
+        <h1>Excel Studio</h1>
+      </div>
+    </div>
+    <div class="badges">
+      <span id="badge-excel" class="badge"><span class="dot"></span>MS Excel: Chưa kết nối</span>
+      <span id="badge-wps" class="badge"><span class="dot"></span>WPS: Chưa kết nối</span>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <select id="engine-select" title="Chọn phần mềm">
+      <option value="auto">Tự động (Excel / WPS)</option>
+      <option value="excel">Microsoft Excel</option>
+      <option value="wps">WPS Spreadsheets</option>
+    </select>
+    <select id="workbook-select" class="grow" title="Workbook đang mở"></select>
+    <button id="btn-refresh">Làm mới</button>
+    <button id="btn-sync-excel" class="primary" title="Ép Excel/WPS cập nhật lại toàn bộ dữ liệu đang hiển thị trên giao diện">Đồng bộ sang Excel</button>
+    <button id="btn-dup-sheet" title="Nhân bản sheet đang xem (giữ nguyên mọi chỉnh sửa) thành sheet mới">Nhân bản sheet đang sửa</button>
+    <button id="btn-new">Tạo mới</button>
+    <button id="btn-save">Lưu</button>
+    <button id="btn-selection">Đọc vùng chọn</button>
+    <button id="btn-send-sld" class="primary" title="Bôi đen 1 tủ trên Excel (hoặc trên lưới) rồi bấm để đổ thẳng sang Tab Sơ đồ đơn tuyến">Gửi tủ sang SLD</button>
+    <button id="btn-send-ai" class="primary hidden">Gửi vùng chọn cho AI</button>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <input id="open-path" class="grow" placeholder="Đường dẫn file .xlsx / .xlsm / .et để mở (hoặc bấm Mở file để chọn từ thư mục)..." />
+      <button id="btn-open">Mở file</button>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <input id="cell-addr" style="width:86px;" placeholder="Ô (A1)" value="A1" />
+      <input id="cell-val" class="grow" placeholder="Giá trị hoặc công thức (vd: =SUM(A1:A10))" />
+      <button id="btn-write" class="primary">Ghi ô</button>
+    </div>
+  </div>
+
+    <div id="ai-box" class="panel">
+    <div class="row">
+      <input id="ai-prompt" class="grow" placeholder="GÕ YÊU CẦU AI TẠI ĐÂY (vd: Chỉ giữ lại đến hàng 21, tính tổng cột C)..." />
+      <button id="btn-ask-ai" class="primary">AI Thực hiện</button>
+      <button id="btn-toggle-key" title="Cấu hình Gemini API Key để chạy AI trực tiếp tại đây">API Key</button>
+    </div>
+    <div id="key-row" class="row hidden" style="margin-top:6px;">
+      <input id="api-key-input" type="password" class="grow" placeholder="Dán Gemini API Key (AIza...) để AI sửa trực tiếp ngay trên màn hình này..." />
+      <button id="btn-save-key" class="primary">Lưu Key</button>
+    </div>
+    <div id="tpl-row" class="row" style="margin-top:6px;">
+      <input id="tpl-path" class="grow" placeholder="Chọn file Excel mẫu (.xlsx/.xlsm) từ máy hoặc dán đường dẫn..." />
+      <button id="btn-load-tpl" class="primary">Chọn &amp; Nạp file mẫu</button>
+      <button id="btn-apply-rev" class="primary" title="Nạp file Excel thay đổi vào file mẫu đang mở: giữ nguyên công thức, tự tô đỏ &amp; chèn Note Cũ -> Mới">Nạp file đổi (Note đỏ)</button>
+      <button id="btn-clear-rev" title="Xóa màu highlight Note đỏ &amp; Comment trên vùng đang chọn">Xóa màu Note đỏ</button>
+      <button id="btn-active-tpl" title="Lấy sheet đang mở hiện tại làm mẫu">Lấy file đang mở làm mẫu</button>
+      <button id="btn-clear-tpl" class="hidden">Xóa mẫu</button>
+      <button id="btn-clone-tpl" class="primary hidden" title="Tạo thêm 1 sheet MỚI tinh từ file mẫu gốc trên máy (không ghi đè/không lấy thay đổi của sheet đang mở)">+ Copy sheet mẫu mới</button>
+    </div>
+    <div id="tpl-status" class="hidden" style="margin-top:4px;font-size:11px;color:var(--accent);font-weight:600;"></div>
+    <div class="row" style="margin-top:6px;">
+      <button id="btn-tpl-power" title="Tạo bảng tính công suất điện chuẩn MEP kèm công thức">Mẫu: Tính Công Suất Điện</button>
+      <button id="btn-fmt-header" title="Tô đậm + nền xanh cho vùng đang chọn">Tô đậm Tiêu đề</button>
+      <button id="btn-fmt-border" title="Kẻ viền + AutoFit cho vùng đang chọn">Kẻ viền &amp; AutoFit</button>
+    </div>
+    <div id="ai-hint" style="margin-top:4px;font-size:11px;color:var(--fg-2);">
+      Gõ yêu cầu và nhấn Enter để AI thực hiện trực tiếp trên Excel/WPS.
+    </div>
+  </div>
+
+  <div id="sheet-tabs" class="tabs"></div>
+  <div class="row" style="margin-top:6px;justify-content:space-between;">
+    <div id="status-line" class="status-line" style="margin-top:0;"></div>
+    <div class="row" style="gap:4px;">
+      <select id="limit-select" title="Số dòng hiển thị">
+        <option value="100">100 dòng</option>
+        <option value="300" selected>300 dòng</option>
+        <option value="1000">1000 dòng</option>
+        <option value="0">Tất cả (Full)</option>
+      </select>
+      <button id="btn-load-full" title="Tải toàn bộ dòng và cột của sheet">Xem full sheet</button>
+    </div>
+  </div>
+  <div id="error-box" class="err hidden"></div>
+
+  <div class="grid-wrap">
+    <div id="grid-container" class="empty">Đang kết nối Excel Studio...</div>
+  </div>
+
+  <!-- __INLINE_SCRIPT__ -->
+</body>
+</html>

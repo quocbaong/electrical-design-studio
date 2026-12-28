@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Electrical Design Studio</title>
+  <link rel="stylesheet" href="studio.css">
+  <script type="module" src="studio.js"></script>
+</head>
+<body>
+  <header class="workspace-header">
+    <div class="brand"><span aria-hidden="true">&#x26A1;</span> Electrical Design Studio</div>
+    <nav aria-label="Không gian làm việc">
+      <button id="excel-tab" class="nav-button active" aria-pressed="true" type="button">Bảng tính Excel</button>
+      <button id="design-tab" class="nav-button" aria-pressed="false" type="button">Sơ đồ đơn tuyến</button>
+    </nav>
+  </header>
+  <main>
+    <iframe id="excel-frame" title="Bảng tính Excel" sandbox="allow-scripts allow-same-origin"></iframe>
+    <section id="design" class="workspace" aria-labelledby="design-heading" hidden>
+      <header class="panel-head">
+        <h1 id="design-heading">Electrical Design Tool</h1>
+        <div class="actions">
+          <button id="read-workbook" type="button">Mở Excel…</button>
+          <button id="read-active" type="button">Nạp workbook đang mở</button>
+          <button id="reload" type="button" disabled>Nạp lại</button>
+          <span id="source" class="source-badge"></span>
+        </div>
+      </header>
+      <div class="design-panel">
+        <section class="design-section">
+          <div class="card-head">
+            <h2>1. Chọn tủ điện</h2>
+            <div class="actions">
+              <label><input id="draw-all" type="checkbox"> Vẽ tất cả tủ</label>
+              <button id="add-cabinet" type="button">+ Thêm tủ</button>
+            </div>
+          </div>
+          <div id="cabinets" aria-label="Danh sách tủ"></div>
+        </section>
+        <section class="design-section">
+          <div class="card-head">
+            <h2>2. Thông số tủ</h2>
+            <div class="actions">
+              <span class="power-badge">Tổng P đặt <strong id="installed-power">0.00 kW</strong></span>
+              <span class="power-badge demand-badge">Công suất tủ (ΣP × Ks) <strong id="cabinet-power">—</strong></span>
+            </div>
+          </div>
+          <div id="cabinet-fields" class="fields"></div>
+          <details id="cabinet-details">
+            <summary>Thông số bổ sung</summary>
+            <div id="extra-fields" class="fields"></div>
+            <div class="actions secondary-actions">
+              <button id="load-sample" type="button">Mở dữ liệu mẫu</button>
+              <button id="remove-cabinet" class="danger" type="button">Xóa tủ</button>
+            </div>
+          </details>
+        </section>
+        <section class="design-section feeder-section">
+          <div class="card-head">
+            <h2>3. Bảng phụ tải</h2>
+            <div class="actions">
+              <select id="unit" aria-label="Đơn vị hiển thị trong CAD"><option value="A">CAD: Dòng (A)</option><option value="KW">CAD: Công suất (kW)</option></select>
+              <button id="move-up" type="button" title="Đưa lộ được chọn lên trước">▲ Lên</button>
+              <button id="move-down" type="button" title="Đưa lộ được chọn xuống sau">▼ Xuống</button>
+              <button id="add-load" type="button">+ Thêm lộ</button>
+              <button id="delete-load" class="danger" type="button">Xóa lộ</button>
+            </div>
+          </div>
+          <form id="quick-loads" class="quick-loads">
+            <span>Tạo nhanh lộ</span>
+            <label>Chiếu sáng <input name="lighting" type="number" min="0" max="100" value="0"></label>
+            <label>Ổ cắm <input name="socket" type="number" min="0" max="100" value="0"></label>
+            <label>HVAC <input name="hvac" type="number" min="0" max="100" value="0"></label>
+            <label>Máy <input name="motor" type="number" min="0" max="100" value="0"></label>
+            <button id="quick-replace" class="primary" type="submit">Tạo bảng lộ</button>
+            <button id="quick-append" class="blue" type="submit">+ Thêm vào bảng</button>
+          </form>
+          <div class="scroll-grid">
+            <table id="loads"><thead></thead><tbody></tbody></table>
+          </div>
+          <details id="load-details" hidden>
+            <summary id="load-details-title">Thông số lộ được chọn</summary>
+            <div id="load-extra-fields" class="fields"></div>
+          </details>
+        </section>
+        <footer class="design-footer">
+          <button id="draw" class="primary" type="button">Vẽ CAD</button>
+          <button id="export" class="blue" type="button">Xuất Excel</button>
+        </footer>
+        <div id="status" role="status">Sẵn sàng</div>
+      </div>
+    </section>
+  </main>
+  <dialog id="confirm-dialog" class="confirm-dialog">
+    <form method="dialog" class="confirm-card">
+      <h3 id="confirm-title">Xác nhận</h3>
+      <p id="confirm-message"></p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" value="cancel" type="submit">Hủy</button>
+        <button id="confirm-ok" value="ok" type="submit" class="primary">Xác nhận</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
