@@ -156,6 +156,7 @@ static class SetupProgram {
         Type scType = shortcut.GetType();
         scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { targetPath });
         scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workingDir });
+        scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { targetPath + ",0" });
         scType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { "Electrical Design Studio" });
         scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
     }
@@ -175,6 +176,7 @@ class SetupForm : Form {
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.White;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         ClientSize = new Size(540, 320);
         Font = new Font("Segoe UI", 9.5f);
 
@@ -412,6 +414,7 @@ class UninstallForm : Form {
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.White;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         ClientSize = new Size(500, 260);
         Font = new Font("Segoe UI", 9.5f);
 
@@ -546,6 +549,8 @@ def build_installer() -> Path:
         uninst_exe = tmp_dir / "Uninstall.exe"
 
         uninst_cs.write_text(UNINSTALLER_CS, encoding="utf-8-sig")
+        icon_file = ROOT / "src" / "excel_mcp" / "assets" / "app.ico"
+        icon_arg = [f"/win32icon:{icon_file}"] if icon_file.is_file() else []
         subprocess.run([
             str(csc),
             "/nologo",
@@ -553,6 +558,7 @@ def build_installer() -> Path:
             "/optimize+",
             "/reference:System.Windows.Forms.dll",
             "/reference:System.Drawing.dll",
+            *icon_arg,
             f"/out:{uninst_exe}",
             str(uninst_cs),
         ], check=True)
@@ -577,6 +583,7 @@ def build_installer() -> Path:
             "/reference:System.Drawing.dll",
             "/reference:System.IO.Compression.dll",
             "/reference:System.IO.Compression.FileSystem.dll",
+            *icon_arg,
             f"/resource:{payload_zip},payload.zip",
             f"/out:{OUTPUT_EXE}",
             str(cs_file),

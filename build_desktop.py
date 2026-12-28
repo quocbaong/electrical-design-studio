@@ -101,12 +101,16 @@ def build():
     launcher_source = app / "launcher.cs"
     launcher_source.write_text(LAUNCHER, encoding="utf-8-sig")
     executable = target / "ElectricalDesignStudio.exe"
+    icon_file = ROOT / "src" / "excel_mcp" / "assets" / "app.ico"
+    csc_args = [
+        compiler, "/nologo", "/target:winexe", "/reference:System.Windows.Forms.dll",
+        f"/out:{executable}",
+    ]
+    if icon_file.is_file():
+        csc_args.append(f"/win32icon:{icon_file}")
+    csc_args.append(launcher_source)
     try:
-        subprocess.run(
-            [compiler, "/nologo", "/target:winexe", "/reference:System.Windows.Forms.dll",
-             f"/out:{executable}", launcher_source],
-            check=True,
-        )
+        subprocess.run(csc_args, check=True)
     finally:
         launcher_source.unlink()
     print(executable)
