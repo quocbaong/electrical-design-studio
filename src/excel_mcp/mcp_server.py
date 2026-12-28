@@ -1122,7 +1122,11 @@ def _call_gemini_for_revision_mapping(
         "BẮT BUỘC ưu tiên theo cột 'Ghi chú' thay cho cột 'NGUỒN CẤP' cũ; với quạt/động cơ 3 pha >= 4kW mặc định là '3-M' nếu không ghi rõ 1 pha.\n"
         "4. Nếu 1 dòng gộp nhiều thiết bị kiểu '01-EAF-1.01, 02, 03' hoặc '01-SEAF-R.01, 02', hãy tách thành từng mã riêng "
         "('01-EAF-1.01', '01-EAF-1.02', '01-EAF-1.03') với công suất từng bộ (kW/bộ).\n"
-        "5. Nếu file không có cột Tên tủ (Panel), BẮT BUỘC để panel='' (KHÔNG tự đoán tên tủ) và đặt action='UPDATE' (trừ khi dòng bị bỏ).\n"
+        "5. Nếu 1 thiết bị chính (như AHU/FCU/Chiller) gồm nhiều dòng thành phần con bên dưới không có mã riêng "
+        "(ví dụ dòng cha '04-AHU-2.01A, 01B' để '-', dòng con là Quạt 7.5 kW và Điện trở 69 kW), "
+        "KHÔNG tự cộng nhẩm — hãy xuất riêng từng dòng con với ĐÚNG mã thiết bị cha và đúng số kW của dòng đó "
+        "(vd 04-AHU-2.01A: 7.5, 04-AHU-2.01A: 69, 04-AHU-2.01B: 7.5, 04-AHU-2.01B: 69), Python sẽ tự cộng tổng chính xác.\n"
+        "6. Nếu file không có cột Tên tủ (Panel), BẮT BUỘC để panel='' (KHÔNG tự đoán tên tủ) và đặt action='UPDATE' (trừ khi dòng bị bỏ).\n"
         "Trả về DUY NHẤT một JSON array gồm các object: "
         '[{"panel": "", "circuit_id": "mã lộ/thiết bị", "name": "tên tải", '
         '"power": số_kW_hoặc_null, "load_type": "3-M/1-M/3-FF/1-L/1-SO/...", "power_factor": số_hoặc_null, '

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,11 @@ def _cell(row: list[Any], idx: int) -> Any:
 
 def _is_formula(val: Any) -> bool:
     return isinstance(val, str) and val.strip().startswith("=")
+
+
+def _strip_circuit_suffix(cid: str) -> str:
+    """Strip trailing spare/duty tags like '(SP)', '(DUTY)', '(STANDBY)' for flexible matching."""
+    return re.sub(r"\s*\((?:sp|spare|duty|standby|dp|dự phòng)\)\s*$", "", normalize(cid))
 
 
 def _is_header_row(row: list[Any]) -> bool:
@@ -133,6 +139,46 @@ def read_incoming_tncof_records(path: str, sheet_name: str | None = None) -> dic
         wb.close()
 
 
+def _aggregate_duplicate_records(incoming_records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deterministically sum power when multiple sub-component rows share the same (panel, circuit_id)."""
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    counts: dict[tuple[str, str], int] = {}
+    order: list[tuple[str, str]] = []
+    for rec in incoming_records:
+        panel = as_text(rec.get("panel"))
+        cid = as_text(rec.get("circuit_id"))
+        if not cid:
+            continue
+        key = (normalize(panel), normalize(cid))
+        p_num = as_number(rec.get("power"))
+        if key not in grouped:
+            copy_rec = dict(rec)
+            copy_rec["power"] = p_num if p_num is not None else rec.get("power")
+            grouped[key] = copy_rec
+            counts[key] = 1
+            order.append(key)
+        else:
+            prev = grouped[key]
+            prev_p = as_number(prev.get("power"))
+            if p_num is not None and as_text(rec.get("action")).upper() != "DELETE":
+                prev["power"] = round((prev_p or 0.0) + p_num, 4)
+            counts[key] += 1
+            if as_text(rec.get("action")).upper() == "DELETE":
+                prev["action"] = "DELETE"
+            if counts[key] > 1 and not prev.get("_merged_name"):
+                # Keep short parent equipment label when summing sub-components (e.g. AHU fan + heater)
+                cid_upper = cid.upper()
+                if "AHU" in cid_upper:
+                    prev["name"] = "AHU"
+                prev["_merged_name"] = True
+    result = []
+    for k in order:
+        item = grouped[k]
+        item.pop("_merged_name", None)
+        result.append(item)
+    return result
+
+
 def compute_revision_plan(
     base_values: list[list[Any]],
     base_formulas: list[list[Any]],
@@ -143,6 +189,7 @@ def compute_revision_plan(
 ) -> dict[str, Any]:
     """Compare incoming feeder records against the base schedule while protecting all formulas."""
     tag = rev_tag or datetime.now().strftime("Rev %d/%m")
+    incoming_records = _aggregate_duplicate_records(incoming_records)
 
     base_index: dict[tuple[str, str], dict[str, Any]] = {}
     circuit_index: dict[str, list[dict[str, Any]]] = {}
@@ -175,6 +222,9 @@ def compute_revision_plan(
         }
         base_index[(p_key, c_key)] = entry_obj
         circuit_index.setdefault(c_key, []).append(entry_obj)
+        stripped = _strip_circuit_suffix(cid)
+        if stripped and stripped != c_key:
+            circuit_index.setdefault(stripped, []).append(entry_obj)
 
     updates: list[dict[str, Any]] = []
     additions: list[dict[str, Any]] = []
@@ -196,11 +246,13 @@ def compute_revision_plan(
             key = (normalize(panel), c_key)
             touched_panels.add(key[0])
             matched_entry = base_index.get(key)
-        if matched_entry is None and len(circuit_index.get(c_key, [])) == 1:
-            matched_entry = circuit_index[c_key][0]
-            key = (normalize(matched_entry["panel"]), c_key)
-        elif not panel:
-            continue
+        if matched_entry is None:
+            candidates = circuit_index.get(c_key) or circuit_index.get(_strip_circuit_suffix(cid)) or []
+            if len(candidates) == 1:
+                matched_entry = candidates[0]
+                key = (normalize(matched_entry["panel"]), normalize(matched_entry["circuit_id"]))
+            elif not panel:
+                continue
 
         if action == "DELETE":
             if matched_entry is not None:
