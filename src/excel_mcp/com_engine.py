@@ -621,12 +621,47 @@ def read_range(
         values = _normalize_2d(rng.Value)
         formulas = _normalize_2d(rng.Formula) if include_formulas else None
         full_name = ""
+        is_saved = True
         base_r = int(rng.Row)
         base_c = int(rng.Column)
         try:
             full_name = str(wb.FullName)
+            is_saved = bool(wb.Saved)
         except Exception:
             pass
+
+        # If workbook is unsaved, newly edited (un-saved colors), OneDrive URL, or non-.xlsx/.xlsm,
+        # snapshot an in-memory copy to a temp file via SaveCopyAs without touching the user's file.
+        temp_style_path = ""
+        needs_snapshot = (
+            include_styles
+            and bool(values)
+            and (
+                not is_saved
+                or not full_name
+                or not os.path.isfile(full_name)
+                or Path(full_name).suffix.lower() not in (".xlsx", ".xlsm")
+            )
+        )
+        if needs_snapshot:
+            import tempfile
+            import uuid
+
+            suffix = Path(full_name).suffix.lower() if full_name else ".xlsx"
+            if suffix not in (".xlsx", ".xlsm"):
+                suffix = ".xlsx"
+            cand = os.path.join(tempfile.gettempdir(), f"eds_style_{uuid.uuid4().hex}{suffix}")
+            try:
+                wb.SaveCopyAs(cand)
+                if os.path.isfile(cand):
+                    temp_style_path = cand
+            except Exception:
+                try:
+                    if os.path.isfile(cand):
+                        os.unlink(cand)
+                except Exception:
+                    pass
+
         return {
             "engine": eng,
             "workbook": wb.Name,
@@ -639,42 +674,52 @@ def read_range(
             "values": values,
             "formulas": formulas,
             "_full_name": full_name,
+            "_temp_style_path": temp_style_path,
             "_base_r": base_r,
             "_base_c": base_c,
         }
 
     result = _with_com(_run)
     full_name = result.pop("_full_name", "")
+    temp_style_path = result.pop("_temp_style_path", "")
     base_r = result.pop("_base_r", 1)
     base_c = result.pop("_base_c", 1)
     bg_colors = None
     font_colors = None
     bold_flags = None
     italic_flags = None
-    if include_styles and result["values"]:
-        try:
-            bg_colors, font_colors, bold_flags, italic_flags = _read_styles_fast(
-                full_name=full_name,
-                sheet_name=result["sheet"],
-                base_r=base_r,
-                base_c=base_c,
-                rows_count=result["rows"],
-                cols_count=result["cols"],
+    style_source = temp_style_path or full_name
+    try:
+        if include_styles and result["values"] and style_source:
+            try:
+                bg_colors, font_colors, bold_flags, italic_flags = _read_styles_fast(
+                    full_name=style_source,
+                    sheet_name=result["sheet"],
+                    base_r=base_r,
+                    base_c=base_c,
+                    rows_count=result["rows"],
+                    cols_count=result["cols"],
+                )
+            except Exception:
+                bg_colors = font_colors = bold_flags = italic_flags = None
+            bg_colors, font_colors, bold_flags, italic_flags = _apply_style_overrides(
+                result["workbook"],
+                result["sheet"],
+                base_r,
+                base_c,
+                result["rows"],
+                result["cols"],
+                bg_colors,
+                font_colors,
+                bold_flags,
+                italic_flags,
             )
-        except Exception:
-            bg_colors = font_colors = bold_flags = italic_flags = None
-        bg_colors, font_colors, bold_flags, italic_flags = _apply_style_overrides(
-            result["workbook"],
-            result["sheet"],
-            base_r,
-            base_c,
-            result["rows"],
-            result["cols"],
-            bg_colors,
-            font_colors,
-            bold_flags,
-            italic_flags,
-        )
+    finally:
+        if temp_style_path:
+            try:
+                os.unlink(temp_style_path)
+            except Exception:
+                pass
     result["bg_colors"] = bg_colors
     result["font_colors"] = font_colors
     result["bold_flags"] = bold_flags
