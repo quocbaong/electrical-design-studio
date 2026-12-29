@@ -114,12 +114,29 @@ def _resolve_app(engine: str = "auto", start_if_needed: bool = False) -> tuple[s
 
 
 def _resolve_workbook(app: Any, workbook_name: str | None = None) -> Any:
-    if app.Workbooks.Count == 0:
+    import time
+
+    workbooks = None
+    last_exc: Exception | None = None
+    for _ in range(5):
+        try:
+            workbooks = app.Workbooks
+            _ = workbooks.Count
+            break
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(0.25)
+    if workbooks is None:
+        raise RuntimeError(
+            "Excel/WPS đang bận (có thể con trỏ đang sửa dở trong 1 ô hoặc đang mở hộp thoại). "
+            "Hãy bấm Esc/Enter trong Excel rồi thử lại."
+        ) from last_exc
+    if workbooks.Count == 0:
         raise RuntimeError("No workbook is currently open in the target application.")
     if not workbook_name:
         return app.ActiveWorkbook
     target = workbook_name.lower().strip()
-    for wb in app.Workbooks:
+    for wb in workbooks:
         if wb.Name.lower() == target or str(wb.FullName).lower() == target:
             return wb
     raise RuntimeError(f"Workbook '{workbook_name}' not found among open workbooks.")
